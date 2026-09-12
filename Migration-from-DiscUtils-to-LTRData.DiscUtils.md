@@ -1,23 +1,27 @@
-# Migrating from DiscUtils 0.15.0 to LTRData.DiscUtils 1.0.88
+# Migrating from DiscUtils to LTRData.DiscUtils
 
 Audience: maintainers of applications and libraries built against the original DiscUtils packages.  
-Research date: 2 September 2026.
+API comparison: 2 September 2026. Package and registration guidance updated: 12 September 2026.
+
+This page focuses on source and behavior changes when migrating existing code. For the current package catalog, format capabilities, target frameworks and platform requirements, see the [repository README](https://github.com/LTRData/DiscUtils#readme) and the package-specific READMEs linked from it.
 
 ## Scope and baseline
 
-This guide compares:
+The detailed API comparison uses these historical baselines:
 
 - original DiscUtils **0.15.0**, commit [`590a9281cceaf6d24eda721b29bda05848624156`](https://github.com/DiscUtils/DiscUtils/tree/590a9281cceaf6d24eda721b29bda05848624156); and
-- LTRData.DiscUtils **1.0.88**, default-branch commit [`6da57ec995a45f170508c826abfb00480dd25b9a`](https://github.com/LTRData/DiscUtils/tree/6da57ec995a45f170508c826abfb00480dd25b9a).
+- LTRData.DiscUtils **1.0.88**, comparison commit [`6da57ec995a45f170508c826abfb00480dd25b9a`](https://github.com/LTRData/DiscUtils/tree/6da57ec995a45f170508c826abfb00480dd25b9a).
 
-`0.15.0` is the appropriate historical baseline because its tag exists in both repositories and points to the same commit. It is therefore the last stable, unambiguous shared revision—not merely a nearby upstream release. The comparison used compiled `netstandard2.0` assemblies and then checked important findings against source. Target-specific APIs may differ; see “Maintainer review” below.
+`0.15.0` is the appropriate historical baseline because its tag exists in both repositories and points to the same commit. It is therefore the last stable, unambiguous shared revision—not merely a nearby upstream release. The comparison used compiled `netstandard2.0` assemblies and then checked important findings against source.
+
+The commit-pinned source links below preserve that comparison; they are not links to the latest implementation. In the API examples, “Old” and “Current” distinguish these two baselines. Package and registration guidance follows the current repository and may require a newer package build than the comparison baseline. Compile and validate against the exact package version and target frameworks you use; see [project-specific validation](#5-behavioral-limitations-and-project-specific-validation).
 
 ## Executive migration plan
 
 For an ordinary application, migration is usually mechanical:
 
 1. Replace `DiscUtils.*` package references with `LTRData.DiscUtils.*` packages, while retaining existing `DiscUtils.*` namespaces.
-2. Add explicit setup/registration when using format detection or metapackages.
+2. Register the required providers before using automatic format detection or generic disk APIs.
 3. Change assumptions about directory/detection/build results from arrays to `IEnumerable<T>` or read-only collections.
 4. Replace removed helper names such as `ReadExact` with `ReadExactly`.
 5. Treat `Geometry`/`BiosGeometry` as nullable and update Windows security type imports.
@@ -29,7 +33,7 @@ Libraries that implement or subclass DiscUtils contracts need a separate porting
 
 ### 1.1 Packages are renamed; namespaces mostly are not
 
-LTRData sets every library package ID to `LTRData.$(MSBuildProjectName)`, while assembly and namespace names remain largely `DiscUtils.*`. See the [current package properties](https://github.com/LTRData/DiscUtils/blob/6da57ec995a45f170508c826abfb00480dd25b9a/Library/Directory.Build.props#L4-L11) and the [repository package/setup description](https://github.com/LTRData/DiscUtils/blob/6da57ec995a45f170508c826abfb00480dd25b9a/README.md#L28-L49).
+Replace the original NuGet package IDs with their `LTRData.DiscUtils` equivalents. Assembly names and C# namespaces remain largely `DiscUtils.*`; the NuGet prefix is not a namespace rename.
 
 Old project:
 
@@ -38,7 +42,7 @@ Old project:
 <PackageReference Include="DiscUtils.Ntfs" Version="0.15.0" />
 ```
 
-Current project:
+Migrated project (using the comparison version):
 
 ```xml
 <PackageReference Include="LTRData.DiscUtils.Core" Version="1.0.88" />
@@ -47,22 +51,53 @@ Current project:
 
 Keep source imports such as `using DiscUtils;` and `using DiscUtils.Ntfs;`. Do not mechanically rewrite them to `LTRData.DiscUtils.*`.
 
-The repository is still split into per-format assemblies and metapackages. New projects should reference only the formats they use. If old code depended on the broad package transitively supplying everything, use the all-in-one [`LTRData.DiscUtils`](https://www.nuget.org/packages/LTRData.DiscUtils) package first, get the port compiling, then reduce references.
+For a broad existing dependency, start with `LTRData.DiscUtils`, get the port compiling, then narrow the referenced packages if appropriate. For applications that already use individual format packages, retain that selection.
 
-Format discovery is registration-based. Call `DiscUtils.Setup.RegisterAssembly(...)`, or use a metapackage `SetupHelper` (`SetupComplete`, `SetupContainers`, `SetupFileSystems`, or `SetupTransports`) before detection. This is especially important in trimmed, plugin, and test environments where assembly loading is not incidental.
+| Original package | LTRData replacement |
+| --- | --- |
+| `DiscUtils` | `LTRData.DiscUtils` |
+| `DiscUtils.Containers` | `LTRData.DiscUtils.Containers` |
+| `DiscUtils.FileSystems` | `LTRData.DiscUtils.FileSystems` |
+| `DiscUtils.Transports` | `LTRData.DiscUtils.Transports` |
+| `DiscUtils.Core`, `DiscUtils.Ntfs`, etc. | `LTRData.DiscUtils.Core`, `LTRData.DiscUtils.Ntfs`, etc. |
 
-The current README's metapackage list is incorrect. The published NuGet package IDs at version 1.0.88 are:
+The broad meta-package is named `LTRData.DiscUtils`; `DiscUtils.Complete` is the namespace of its setup helper, not the name of a separate `LTRData.DiscUtils.Complete` package. The [README package overview](https://github.com/LTRData/DiscUtils#packages) links to each meta-package's exact dependencies and registration scope. Dokan/FUSE integrations are separate packages and are not included by the broad library meta-package.
 
-- [`LTRData.DiscUtils`](https://www.nuget.org/packages/LTRData.DiscUtils) — the complete/all-in-one metapackage;
-- [`LTRData.DiscUtils.Containers`](https://www.nuget.org/packages/LTRData.DiscUtils.Containers);
-- [`LTRData.DiscUtils.FileSystems`](https://www.nuget.org/packages/LTRData.DiscUtils.FileSystems); and
-- [`LTRData.DiscUtils.Transports`](https://www.nuget.org/packages/LTRData.DiscUtils.Transports).
+#### Format registration
 
-There is no published `LTRData.DiscUtils.Complete` package. The unprefixed `DiscUtils.Containers`, `DiscUtils.FileSystems`, and `DiscUtils.Transports` IDs belong to the original upstream package line, not the LTRData fork. Treat the README names as a documentation defect, not as package aliases.
+Referencing or loading a format assembly does not register its providers. With the current registration API, register the providers needed by generic disk APIs and automatic detection during application startup:
+
+```csharp
+DiscUtils.Core.Formats.Register(); // Includes RAW disks and the local-file transport
+DiscUtils.Ntfs.Formats.Register();
+```
+
+Each entry point registers only providers implemented in that assembly, not providers in its dependencies. Direct use of concrete format APIs does not require automatic discovery. ISO/UDF detection is supplied by `DiscUtils.OpticalDisk.Formats.Register()`; `Iso9660` and `Udf` have no separate generated registration entry points.
+
+If using a meta-package, choose its composition helper instead:
+
+```csharp
+DiscUtils.Complete.SetupHelper.SetupComplete();
+DiscUtils.Containers.SetupHelper.SetupContainers();
+DiscUtils.FileSystems.SetupHelper.SetupFileSystems();
+DiscUtils.Transports.SetupHelper.SetupTransports();
+```
+
+These are alternatives for different package selections, not a sequence of required calls. Package dependencies, available discovery providers and setup-helper registration scope are distinct; use the package README to check the helper's coverage.
+
+Explicit registration is repeatable and compatible with trimming and Native AOT. This describes registration, not every operation in every dependency. Applications do not need to run a generator or rely on module initializers.
+
+For reflection-based plugin discovery on suitable JIT runtimes, the entry point is:
+
+```csharp
+DiscUtils.Setup.SetupHelper.RegisterAssembly(assembly);
+```
+
+Use explicit registration for trimming/Native AOT. See [format registration and Native AOT](https://github.com/LTRData/DiscUtils/blob/HEAD/docs/native-aot-format-registration.md) for third-party providers, older reflection-based setup and registration limits.
 
 ### 1.2 Target frameworks and strong-name expectations changed
 
-Original 0.15.0 libraries targeted `netstandard2.0`, `netstandard1.5`, `net20`, `net40`, and `net45` ([old common properties](https://github.com/DiscUtils/DiscUtils/blob/590a9281cceaf6d24eda721b29bda05848624156/Library/common-library.props#L4-L8)). Current libraries target `netstandard2.0`, `netstandard2.1`, `net46`, `net48`, `net8.0`, `net9.0`, and `net10.0` ([current properties](https://github.com/LTRData/DiscUtils/blob/6da57ec995a45f170508c826abfb00480dd25b9a/Library/Directory.Build.props#L4-L7)).
+Original 0.15.0 libraries targeted `netstandard2.0`, `netstandard1.5`, `net20`, `net40`, and `net45` ([old common properties](https://github.com/DiscUtils/DiscUtils/blob/590a9281cceaf6d24eda721b29bda05848624156/Library/common-library.props#L4-L8)). The LTRData comparison baseline targets `netstandard2.0`, `netstandard2.1`, `net46`, `net48`, `net8.0`, `net9.0`, and `net10.0` ([baseline properties](https://github.com/LTRData/DiscUtils/blob/6da57ec995a45f170508c826abfb00480dd25b9a/Library/Directory.Build.props#L4-L7)).
 
 Consequences:
 
@@ -72,9 +107,9 @@ Consequences:
 - Multi-targeted libraries should still compile every TFM they publish, particularly where framework-provided stream helpers can affect overload binding.
 - Old 0.15.0 builds were signed; LTRData.DiscUtils intentionally dropped strong naming after it needed to import an unsigned dependency. Binary binding, strong-name-qualified reflection, `InternalsVisibleTo`, and GAC scenarios therefore require migration work. Ordinary NuGet source consumers normally only rebuild. This is the current policy, although maintainers may reconsider it if the dependency tree no longer requires unsigned assemblies.
 
-### 1.3 Enumeration results are lazy `IEnumerable<T>`
+### 1.3 Enumeration results use `IEnumerable<T>`
 
-This is the most widespread consumer break and is explicitly identified by the fork’s [README](https://github.com/LTRData/DiscUtils/blob/6da57ec995a45f170508c826abfb00480dd25b9a/README.md#L12-L18). It affects `IFileSystem`/`DiscFileSystem`, `DiscDirectoryInfo`, file-system implementations, DNS/iSCSI helpers, parent-location enumeration, cluster/path mapping, builders, and detection factories.
+This is one of the most widespread consumer changes in the API comparison. It affects `IFileSystem`/`DiscFileSystem`, `DiscDirectoryInfo`, file-system implementations, DNS/iSCSI helpers, parent-location enumeration, cluster/path mapping, builders, and detection factories.
 
 `IEnumerable<T>` describes the result contract, not a guaranteed evaluation strategy. A `GetFiles` implementation may return immediately and discover each file lazily, buffer some directory state before yielding, or return an already materialized array through the interface. Consumers must not rely on when I/O occurs, how much is buffered, or whether repeated enumeration repeats the underlying work unless the concrete implementation documents it.
 
@@ -254,7 +289,7 @@ The compiled netstandard surface no longer contains `System.HashCode` and `Syste
 
 The NTFS-internals enums `DiscUtils.Ntfs.Internals.AttributeFlags` and `NtfsFileAttributes` are no longer present and have no direct replacements. Code using them must be redesigned around supported current APIs rather than mapping enum values blindly.
 
-As a general compatibility rule, namespaces containing `Internal` or `Internals` must be treated as unstable implementation detail even when their contained types happen to be declared `public`. Consumers should not assume that such APIs will survive a minor release. Do not publish a compatibility shim that promises continued identity for these types.
+Avoid relying on undocumented implementation details merely because their types are public. However, namespace names alone do not determine support: `VirtualDiskTransport`, `LogicalVolumeFactory` and their discovery attributes are documented public extension points in the current registration API, despite retaining the `DiscUtils.Internal` namespace. Consult the [third-party format documentation](https://github.com/LTRData/DiscUtils/blob/HEAD/docs/native-aot-format-registration.md#third-party-formats) before replacing or removing custom provider code.
 
 ## 2. Libraries that subclass or implement DiscUtils contracts
 
@@ -475,11 +510,11 @@ For security types, use explicit conversion helpers. For buffers and serializers
 
 ## 5. Behavioral limitations and project-specific validation
 
-The comparison baseline and signing policy are confirmed: the current package line is `LTRData.DiscUtils.*` 1.0.88, and dropping strong naming is intentional current behavior. Two behavioral limitations still need project-specific validation:
+In addition to compiling against the chosen package version and reviewing the signing changes above, validate these behaviors in your application:
 
 1. **Enumeration evaluation strategy.** `IEnumerable<T>` permits fully lazy, partly buffered, and already-materialized implementations. Do not depend on exact evaluation timing, buffering, or repeatability without implementation-specific tests.
 2. **Windows security interoperability.** DiscUtils-owned ACL/SID types mirror Windows concepts, but type identity differs. This principally affects consumers that cross-reference descriptors with Windows APIs while running on Windows. Existing project tests provide limited validation of these boundary conversions, so validate SDDL and binary round trips against the ACL corpus used by your application.
 
 ## Method
 
-The public `netstandard2.0` assemblies at both revisions were built and reflected. The comparison contained 3,447 baseline and 5,568 current public type/member records; it found only a handful of removed named types but hundreds of changed signatures and over two thousand additions. Findings were triaged for realistic source breaks, then checked against repository source and build metadata. Generated/compiler-detail noise and purely additive format features were intentionally excluded.
+For the original API comparison, the public `netstandard2.0` assemblies at the two pinned revisions were built and reflected. The comparison contained 3,447 baseline and 5,568 current public type/member records; it found only a handful of removed named types but hundreds of changed signatures and over two thousand additions. Findings were triaged for realistic source breaks, then checked against repository source and build metadata. Generated/compiler-detail noise and purely additive format features were intentionally excluded.
